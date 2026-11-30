@@ -3,10 +3,10 @@ package provider
 import (
 	"context"
 
+	"github.com/authfi/terraform-provider-authfi/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/authfi/terraform-provider-authfi/internal/client"
 )
 
 var _ resource.Resource = &BrandingResource{}
