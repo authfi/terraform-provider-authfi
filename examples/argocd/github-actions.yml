@@ -1,0 +1,25 @@
+name: terraform
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # lets the job ask GitHub for the OIDC token the AuthFI provider signs in with
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AUTHFI_PROJECT: acme
+      AUTHFI_CLIENT_ID: tf-example
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.0"
+      - run: terraform init
+      - run: terraform apply -auto-approve

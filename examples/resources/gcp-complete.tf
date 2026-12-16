@@ -44,7 +44,7 @@ resource "google_iam_workforce_pool_provider" "authfi" {
     issuer_uri = "https://ayush.authfi.app"
     client_id  = authfi_application.gcp_login.client_id
     client_secret {
-      value = authfi_application.gcp_login.client_secret
+      value = var.gcp_login_client_secret
     }
     web_sso_config {
       response_type             = "CODE"
@@ -138,17 +138,29 @@ resource "google_project_iam_member" "app_sa_storage" {
 
 # Application for GCP Console login flow
 resource "authfi_application" "gcp_login" {
-  name     = "GCP Console Login"
-  app_type = "regular_web"
+  name             = "GCP Console Login"
+  app_type         = "web"
+  client_secret_wo = var.gcp_login_client_secret
   callback_urls = [
     "https://auth.cloud.google/signin-callback/locations/global/workforcePools/authfi-workforce/providers/authfi-provider"
   ]
 }
 
 # Application for backend API (workload identity)
+ephemeral "random_password" "backend_api" {
+  length  = 64
+  special = false
+}
+
 resource "authfi_application" "backend_api" {
-  name     = "Backend API"
-  app_type = "m2m"
+  name             = "Backend API"
+  app_type         = "m2m"
+  client_secret_wo = ephemeral.random_password.backend_api.result
+}
+
+variable "gcp_login_client_secret" {
+  type      = string
+  sensitive = true
 }
 
 # Register GCP Console access in AuthFI
