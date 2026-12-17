@@ -25,7 +25,7 @@ resource "authfi_agent" "deploy" {
 
   binding {
     kind           = "oidc"
-    oidc_issuer_id = "iss_github_actions"
+    oidc_issuer_id = "3f0c9a52-7d1e-4b8a-9c36-5e2f1a8d4b70"
     oidc_subject   = "repo:acme/deploy:ref:refs/heads/main"
     oidc_claims = {
       environment = "production"
@@ -36,11 +36,14 @@ resource "authfi_agent" "deploy" {
 
 The complete example is in `examples/agent`.
 
-## Permissions and deletion
+## Permissions and the Terraform setting
 
 The application your CI job signs in as needs permission to manage agents to register and remove them, and to read
-agents to refresh them. Removing an agent with `terraform destroy` needs the project's **Changes from Terraform**
-setting turned on; a project admin can turn it on in the console, or remove the agent there.
+agents to refresh them.
+
+Changes Terraform makes to your project depend on the project's **Changes from Terraform** setting. With it turned on,
+Terraform registers and removes agents directly. With it off, AuthFI may hold a change, and Terraform shows why; a
+project admin can turn the setting on in the console, or make the change there.
 
 ## Import
 
@@ -50,7 +53,8 @@ An agent is imported by its id:
 terraform import authfi_agent.deploy agt_0123456789abcdef
 ```
 
-The first `binding` in your configuration is recorded on the imported agent.
+The first `binding` in your configuration is recorded on the imported agent. The binding is recorded from your
+configuration, so change it there.
 
 ## Schema
 
@@ -77,6 +81,7 @@ The first `binding` in your configuration is recorded on the imported agent.
 
 - `kind` (String, Required) The kind of workload identity: `oidc`.
 - `oidc_issuer_id` (String, Required) The id of a trusted OIDC issuer of the project, for example the one for GitHub Actions.
+  It is a UUID, listed among your project's trusted sign-in sources in the console.
 - `oidc_subject` (String, Required) The exact subject the workload's token carries, for example
   `repo:acme/deploy:ref:refs/heads/main`. It may end in one `*` to match a prefix.
 - `oidc_claims` (Map of String, Optional) Further claims the workload's token must carry, each matched exactly.

@@ -27,11 +27,35 @@ const (
 	agentTypeAutonomous = "autonomous"
 	bindingKindOIDC     = "oidc"
 
-	deleteNotAllowedMessage = "This project does not let Terraform delete agents. Ask a project admin to enable 'Changes from Terraform', " +
-		"or remove the agent in the console. If the setting is already on, check that the identity Terraform signs in as may manage agents."
+	codeForbidden        = "forbidden"
+	codeNeedsApproval    = "plan_approval_required"
+	codeNotCreator       = "automation_not_creator"
+	messageNeedsApproval = "This project holds changes from Terraform until its 'Changes from Terraform' setting is on. " +
+		"Ask a project admin to enable it, or make this change in the console."
+	deleteNeedsApproval = "This project does not let Terraform delete agents. Ask a project admin to enable 'Changes from Terraform', " +
+		"or remove the agent in the console."
 	deleteNotCreatorMessage = "Terraform can delete only agents that Terraform registered. Remove this agent in the console."
-	codeNotCreator          = "automation_not_creator"
 )
+
+// refusalMessage words a 403 for a customer, by the code the server answers with. It returns "" for an answer it has no words for.
+func refusalMessage(err error, verb string) string {
+	code, forbidden := client.Forbidden(err)
+	if !forbidden {
+		return ""
+	}
+	switch strings.ToLower(code) {
+	case codeForbidden:
+		return "The identity Terraform signs in as may not " + verb + " agents. Give it permission to manage agents, then run Terraform again."
+	case codeNeedsApproval:
+		if verb == "delete" {
+			return deleteNeedsApproval
+		}
+		return messageNeedsApproval
+	case codeNotCreator:
+		return deleteNotCreatorMessage
+	}
+	return ""
+}
 
 var bindingAttrTypes = map[string]attr.Type{
 	"kind":           types.StringType,
@@ -130,7 +154,7 @@ func (r *AgentResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					"kind": schema.StringAttribute{Required: true, Description: "The kind of workload identity: `oidc`."},
 					"oidc_issuer_id": schema.StringAttribute{
 						Required:    true,
-						Description: "The id of a trusted OIDC issuer of the project, for example the one for GitHub Actions.",
+						Description: "The id of a trusted OIDC issuer of the project, for example the one for GitHub Actions. Find it among the trusted sign-in sources of your project in the console.",
 					},
 					"oidc_subject": schema.StringAttribute{
 						Required: true,
@@ -235,12 +259,11 @@ func (r *AgentResource) Create(ctx context.Context, req resource.CreateRequest, 
 		Description: plan.Description.ValueString(), Binding: binding,
 	})
 	if err != nil {
-		summary := "The agent could not be registered"
-		if _, forbidden := client.Forbidden(err); forbidden {
-			summary = "Your sign-in may not register agents"
-			err = errAgentsPermission{err}
+		msg := err.Error()
+		if m := refusalMessage(err, "register"); m != "" {
+			msg = m
 		}
-		resp.Diagnostics.AddError(summary, err.Error())
+		resp.Diagnostics.AddError("The agent could not be registered", msg)
 		return
 	}
 	plan.ID = types.StringValue(id)
@@ -295,12 +318,8 @@ func (r *AgentResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if err == nil {
 		return
 	}
-	if code, forbidden := client.Forbidden(err); forbidden {
-		msg := deleteNotAllowedMessage
-		if strings.EqualFold(code, codeNotCreator) {
-			msg = deleteNotCreatorMessage
-		}
-		resp.Diagnostics.AddError("The agent could not be deleted", msg)
+	if m := refusalMessage(err, "delete"); m != "" {
+		resp.Diagnostics.AddError("The agent could not be deleted", m)
 		return
 	}
 	resp.Diagnostics.AddError("The agent could not be deleted", err.Error())

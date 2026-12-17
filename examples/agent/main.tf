@@ -29,7 +29,7 @@ resource "authfi_agent" "deploy" {
 
   binding {
     kind           = "oidc"
-    oidc_issuer_id = "iss_github_actions" # the id of your project's trusted GitHub Actions issuer
+    oidc_issuer_id = "3f0c9a52-7d1e-4b8a-9c36-5e2f1a8d4b70" # the id of your trusted GitHub Actions issuer: see the project's trusted sign-in sources in the console
     oidc_subject   = "repo:acme/deploy:ref:refs/heads/main"
     oidc_claims = {
       environment = "production"

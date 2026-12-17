@@ -40,6 +40,8 @@ type fakeAgents struct {
 	deleteCode int
 	deleteErr  string
 	registerSt int
+	registerCd string
+	getSt      int
 	next       int
 }
 
@@ -84,7 +86,7 @@ func shown(a map[string]any) map[string]any {
 
 func (f *fakeAgents) register(w http.ResponseWriter, r *http.Request) {
 	if f.registerSt != 0 {
-		f.reply(w, f.registerSt, map[string]string{"error": "forbidden", "error_description": "missing manage:agents"})
+		f.reply(w, f.registerSt, map[string]string{"error": f.registerCd, "error_description": "refused"})
 		return
 	}
 	var in map[string]any
@@ -103,6 +105,10 @@ func (f *fakeAgents) register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeAgents) get(w http.ResponseWriter, r *http.Request) {
+	if f.getSt != 0 {
+		f.reply(w, f.getSt, map[string]string{"error": "server_error"})
+		return
+	}
 	f.mu.Lock()
 	a, ok := f.agents[r.PathValue("id")]
 	f.mu.Unlock()
@@ -360,12 +366,14 @@ func TestAgentDeleteErrors(t *testing.T) {
 		name   string
 		status int
 		code   string
-		want   string
+		want   []string
 		absent string
 	}{
-		{"setting off", 403, "forbidden", "Changes from Terraform", ""},
-		{"not the creator", 403, "automation_not_creator", "only agents that Terraform registered", "Changes from Terraform"},
-		{"server error keeps its own words", 500, "server_error", "server_error", "Changes from Terraform"},
+		{"setting off", 403, "plan_approval_required",
+			[]string{"does not let Terraform delete agents", "enable 'Changes from Terraform'", "remove the agent in the console"}, "permission"},
+		{"no permission", 403, "forbidden", []string{"may not delete agents", "permission to manage agents"}, "Changes from Terraform"},
+		{"not the creator", 403, "automation_not_creator", []string{"only agents that Terraform registered"}, "Changes from Terraform"},
+		{"server error keeps its own words", 500, "server_error", []string{"server_error"}, "Changes from Terraform"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -375,25 +383,16 @@ func TestAgentDeleteErrors(t *testing.T) {
 			}
 			h.f.deleteCode, h.f.deleteErr = c.status, c.code
 			got := text(h.delete())
-			if !strings.Contains(got, c.want) {
-				t.Fatalf("want %q in %q", c.want, got)
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("want %q in %q", w, got)
+				}
 			}
-			if c.absent != "" && strings.Contains(got, c.absent) {
-				t.Fatalf("did not want %q in %q", c.absent, got)
+			if strings.Contains(got, c.absent) {
+				t.Errorf("did not want %q in %q", c.absent, got)
 			}
 		})
 	}
-	t.Run("the clear sentence", func(t *testing.T) {
-		h := newAgentHarness(t)
-		h.create(basePlan())
-		h.f.deleteCode, h.f.deleteErr = 403, "forbidden"
-		got := text(h.delete())
-		for _, w := range []string{"does not let Terraform delete agents", "enable 'Changes from Terraform'", "remove the agent in the console"} {
-			if !strings.Contains(got, w) {
-				t.Errorf("missing %q in %q", w, got)
-			}
-		}
-	})
 }
 
 func TestAgentDeleteOfAnAgentAlreadyGoneIsQuiet(t *testing.T) {
@@ -410,15 +409,48 @@ func TestAgentDeleteOfAnAgentAlreadyGoneIsQuiet(t *testing.T) {
 	}
 }
 
-func TestAgentCreateRefusedExplainsThePermission(t *testing.T) {
-	h := newAgentHarness(t)
-	h.f.registerSt = 403
-	got := text(h.create(basePlan()))
-	if !strings.Contains(got, "may not register agents") || !strings.Contains(got, "permission to manage agents") {
-		t.Fatalf("got %q", got)
+func TestAgentCreateRefusals(t *testing.T) {
+	cases := []struct {
+		name, code string
+		want       []string
+		absent     string
+	}{
+		{"no permission", "forbidden", []string{"may not register agents", "permission to manage agents"}, "Changes from Terraform"},
+		{"setting off", "plan_approval_required", []string{"'Changes from Terraform'", "in the console"}, "permission to manage"},
 	}
-	if !h.state.ID.IsNull() {
-		t.Fatal("a refused registration must not save state")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newAgentHarness(t)
+			h.f.registerSt, h.f.registerCd = 403, c.code
+			got := text(h.create(basePlan()))
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("want %q in %q", w, got)
+				}
+			}
+			if strings.Contains(got, c.absent) {
+				t.Errorf("did not want %q in %q", c.absent, got)
+			}
+			if !h.state.ID.IsNull() {
+				t.Fatal("a refused registration must not save state")
+			}
+		})
+	}
+}
+
+func TestAgentCreatedByIsFilledInAtRefreshWhenTheReadBackFailed(t *testing.T) {
+	h := newAgentHarness(t)
+	h.f.getSt = 500
+	d := h.create(basePlan())
+	if d.HasError() || !strings.Contains(text(d), "filled in at the next refresh") {
+		t.Fatalf("create: %s", text(d))
+	}
+	if h.state.ID.IsNull() || h.state.CreatedBy.IsUnknown() || h.state.CreatedBy.ValueString() != "" {
+		t.Fatalf("state id %v created_by %v", h.state.ID, h.state.CreatedBy)
+	}
+	h.f.getSt = 0
+	if _, m := h.read(); m.CreatedBy.ValueString() != "app:terraform-client" {
+		t.Fatalf("created_by after refresh = %q", m.CreatedBy.ValueString())
 	}
 }
 
