@@ -16,13 +16,12 @@ resource "authfi_organization" "apollo" {
   primary_color = "#1a73e8"
 }
 
-# Create an OAuth2 application
+# A single-page application: public, so it has no secret
 resource "authfi_application" "web_app" {
   name          = "Patient Portal"
-  app_type      = "regular_web"
-  callback_urls = ["https://portal.apollohospital.com/callback"]
-  logout_urls   = ["https://portal.apollohospital.com"]
-  allowed_origins = ["https://portal.apollohospital.com"]
+  app_type      = "spa"
+  callback_urls = ["https://portal.example.com/callback"]
+  allowed_scopes = ["openid", "profile", "email"]
 }
 
 # Create an SSO connection
@@ -55,9 +54,4 @@ variable "google_client_id" {
 # Outputs
 output "app_client_id" {
   value = authfi_application.web_app.client_id
-}
-
-output "app_client_secret" {
-  value     = authfi_application.web_app.client_secret
-  sensitive = true
 }

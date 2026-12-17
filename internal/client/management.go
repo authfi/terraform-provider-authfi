@@ -2,48 +2,35 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 )
 
-const DefaultAPIURL = "https://platform.authfi.io"
-
-// Client is the AuthFI API client used by the Terraform provider.
+// Client is what the provider hands to every resource: the project API and the management transport, both signed with
+// the keyless session.
 type Client struct {
+	API        *API
 	APIURL     string
-	APIKey     string
 	Tenant     string
+	Token      func(ctx context.Context) (string, error)
 	HTTPClient *http.Client
 }
 
-// New creates a new AuthFI API client.
-func New(apiKey, tenant string) *Client {
-	return &Client{
-		APIURL: DefaultAPIURL,
-		APIKey: apiKey,
-		Tenant: tenant,
-		HTTPClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
-	}
+// NewManagement returns the client over api.
+func NewManagement(api *API) *Client {
+	return &Client{API: api, APIURL: api.Origin(), Tenant: api.Project(), Token: api.Token, HTTPClient: api.HTTPClient()}
 }
-
-// --- Platform API (superadmin) ---
 
 func (c *Client) platformURL(path string) string {
 	return fmt.Sprintf("%s/platform%s", c.APIURL, path)
 }
 
-// --- Management API (tenant-scoped) ---
-
 func (c *Client) mgmtURL(path string) string {
 	return fmt.Sprintf("%s/manage/v1/%s%s", c.APIURL, c.Tenant, path)
 }
-
-// --- HTTP helpers ---
 
 func (c *Client) do(method, url string, body interface{}) ([]byte, int, error) {
 	var reqBody io.Reader
@@ -55,13 +42,18 @@ func (c *Client) do(method, url string, body interface{}) ([]byte, int, error) {
 		reqBody = bytes.NewReader(b)
 	}
 
-	req, err := http.NewRequest(method, url, reqBody)
+	ctx := context.Background()
+	tok, err := c.Token(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
 		return nil, 0, fmt.Errorf("create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Authorization", "Bearer "+tok)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
@@ -69,7 +61,7 @@ func (c *Client) do(method, url string, body interface{}) ([]byte, int, error) {
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
@@ -200,78 +192,6 @@ func (c *Client) DeleteOrganization(id string) error {
 	}
 	if status != 200 && status != 204 && status != 404 {
 		return fmt.Errorf("delete org: status %d", status)
-	}
-	return nil
-}
-
-// --- Application CRUD ---
-
-type Application struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	ClientID     string   `json:"client_id"`
-	ClientSecret string   `json:"client_secret,omitempty"`
-	AppType      string   `json:"app_type"`
-	CallbackURLs []string `json:"allowed_callback_urls,omitempty"`
-	LogoutURLs   []string `json:"allowed_logout_urls,omitempty"`
-	Origins      []string `json:"allowed_origins,omitempty"`
-}
-
-func (c *Client) CreateApplication(a *Application) (*Application, error) {
-	body, status, err := c.do("POST", c.mgmtURL("/applications"), a)
-	if err != nil {
-		return nil, err
-	}
-	if status != 201 && status != 200 {
-		return nil, fmt.Errorf("create app: %s (status %d)", string(body), status)
-	}
-	var result Application
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("decode app: %w", err)
-	}
-	return &result, nil
-}
-
-func (c *Client) GetApplication(id string) (*Application, error) {
-	body, status, err := c.do("GET", c.mgmtURL("/applications/"+id), nil)
-	if err != nil {
-		return nil, err
-	}
-	if status == 404 {
-		return nil, nil
-	}
-	if status != 200 {
-		return nil, fmt.Errorf("get app: %s (status %d)", string(body), status)
-	}
-	var result Application
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("decode app: %w", err)
-	}
-	return &result, nil
-}
-
-func (c *Client) UpdateApplication(id string, a *Application) (*Application, error) {
-	body, status, err := c.do("PATCH", c.mgmtURL("/applications/"+id), a)
-	if err != nil {
-		return nil, err
-	}
-	if status != 200 {
-		return nil, fmt.Errorf("update app: %s (status %d)", string(body), status)
-	}
-	var result Application
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("decode app: %w", err)
-	}
-	return &result, nil
-}
-
-func (c *Client) DeleteApplication(id string) error {
-	_, status, err := c.do("DELETE", c.mgmtURL("/applications/"+id), nil)
-	if err != nil {
-		return err
-	}
-	if status != 200 && status != 204 && status != 404 {
-		return fmt.Errorf("delete app: status %d", status)
 	}
 	return nil
 }
