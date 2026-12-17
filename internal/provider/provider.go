@@ -147,6 +147,7 @@ func (p *AuthFIProvider) Resources(_ context.Context) []func() resource.Resource
 		NewProjectResource,
 		NewOrganizationResource,
 		NewApplicationResource,
+		NewAgentResource,
 		NewConnectionResource,
 		NewRoleResource,
 		NewUserResource,
@@ -166,5 +167,5 @@ func (p *AuthFIProvider) Resources(_ context.Context) []func() resource.Resource
 
 // DataSources lists the data sources.
 func (p *AuthFIProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{NewGroupDataSource}
+	return []func() datasource.DataSource{NewGroupDataSource, NewAgentDataSource}
 }
