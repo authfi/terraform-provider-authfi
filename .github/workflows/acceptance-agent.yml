@@ -1,0 +1,65 @@
+# Acceptance test for authfi_agent against a test project, signed in by keyless sign-in.
+# Manual only, from main, in a protected environment. The job's GitHub OIDC token is the only credential: the provider
+# requests it itself and AuthFI exchanges it for a short-lived access token. No secret is stored anywhere; the project,
+# client id, environment and test ids are repository variables.
+#
+# Environment `agent-acceptance`: deployment branches = main only.
+# Repository variables: AUTHFI_TEST_PROJECT, AUTHFI_TEST_ENVIRONMENT, AUTHFI_TEST_CLIENT_ID,
+# AUTHFI_TEST_ISSUER_ID, AUTHFI_TEST_APPROVAL_GROUP_ID.
+name: acceptance-agent
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-agent
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.SDK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    environment: agent-acceptance
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AUTHFI_PROJECT: ${{ vars.AUTHFI_TEST_PROJECT }}
+      AUTHFI_ENVIRONMENT: ${{ vars.AUTHFI_TEST_ENVIRONMENT }}
+      AUTHFI_CLIENT_ID: ${{ vars.AUTHFI_TEST_CLIENT_ID }}
+      TF_VAR_issuer_id: ${{ vars.AUTHFI_TEST_ISSUER_ID }}
+      TF_VAR_approval_group_id: ${{ vars.AUTHFI_TEST_APPROVAL_GROUP_ID }}
+      TF_VAR_agent_name: acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+      TF_VAR_binding_subject: repo:${{ github.repository }}:environment:agent-acceptance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Build the provider from this commit
+        run: |
+          mkdir -p "$RUNNER_TEMP/provider"
+          go build -o "$RUNNER_TEMP/provider/terraform-provider-authfi" .
+          printf 'provider_installation {\n  dev_overrides {\n    "authfi/authfi" = "%s"\n  }\n  direct {}\n}\n' \
+            "$RUNNER_TEMP/provider" >"$RUNNER_TEMP/terraform.rc"
+          echo "TF_CLI_CONFIG_FILE=$RUNNER_TEMP/terraform.rc" >>"$GITHUB_ENV"
+          echo "ACCEPTANCE_WORK=$RUNNER_TEMP/acceptance" >>"$GITHUB_ENV"
+
+      # Signs in by keyless sign-in, registers the agent, reads it back.
+      - name: Register the agent
+        run: acceptance/run.sh apply
+
+      # Runs after a failure or a cancellation too: deletes the agent by the id recorded above.
+      - name: Remove the agent
+        if: always()
+        run: acceptance/run.sh cleanup
