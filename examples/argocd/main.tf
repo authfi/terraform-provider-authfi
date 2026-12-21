@@ -41,7 +41,6 @@ resource "authfi_application" "argocd" {
   app_type = "web"
 
   callback_urls  = ["https://argocd.example.com/auth/callback"]
-  pkce_required  = true
   allowed_scopes = ["openid", "profile", "email", "groups"]
   groups_claim   = true
 

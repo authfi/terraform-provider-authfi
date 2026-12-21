@@ -26,7 +26,6 @@ resource "authfi_application" "argocd" {
   app_type = "web"
 
   callback_urls  = ["https://argocd.example.com/auth/callback"]
-  pkce_required  = true
   allowed_scopes = ["openid", "profile", "email", "groups"]
   groups_claim   = true
 
@@ -66,7 +65,7 @@ The complete example, with the GitHub Actions workflow, is in `examples/argocd`.
 
 - `app_type` (String) `web`, `spa`, `native` or `m2m`. Default `web`. Changing it replaces the application.
 - `callback_urls` (Set of String) The redirect URIs the application may use.
-- `pkce_required` (Boolean) Require a PKCE challenge on every sign-in. Default `true` for `web`, `spa` and `native`, `false` for `m2m`.
+- `pkce_required` (Boolean, Deprecated) PKCE (S256) is required of every application, so this is always `true`. Remove it from the configuration; setting it to `false` is refused.
 - `allowed_scopes` (Set of String) The most scopes a sign-in may be granted, for example `openid profile email groups`. Empty keeps the project's default.
 - `groups_claim` (Boolean) Whether the application's tokens carry the person's groups. Default `true`.
 - `id_token_signed_response_alg` (String) `ES256` (default) or `RS256`.

@@ -139,7 +139,6 @@ type Application struct {
 	Type                         string   `json:"type"`
 	RedirectURIs                 []string `json:"redirect_uris"`
 	AllowedScopes                []string `json:"allowed_scopes"`
-	PKCERequired                 bool     `json:"pkce_required"`
 	GroupsClaim                  bool     `json:"groups_claim"`
 	IDTokenSignedResponseAlg     string   `json:"id_token_signed_response_alg"`
 	AccessTokenSignedResponseAlg string   `json:"access_token_signed_response_alg"`
@@ -152,7 +151,6 @@ type CreateApplicationRequest struct {
 	Type                         string   `json:"type"`
 	RedirectURIs                 []string `json:"redirect_uris"`
 	AllowedScopes                []string `json:"allowed_scopes"`
-	PKCERequired                 bool     `json:"pkce_required"`
 	GroupsClaim                  bool     `json:"groups_claim"`
 	IDTokenSignedResponseAlg     string   `json:"id_token_signed_response_alg"`
 	AccessTokenSignedResponseAlg string   `json:"access_token_signed_response_alg"`
@@ -164,7 +162,6 @@ type UpdateApplicationRequest struct {
 	Name                         *string   `json:"name,omitempty"`
 	RedirectURIs                 *[]string `json:"redirect_uris,omitempty"`
 	AllowedScopes                *[]string `json:"allowed_scopes,omitempty"`
-	PKCERequired                 *bool     `json:"pkce_required,omitempty"`
 	GroupsClaim                  *bool     `json:"groups_claim,omitempty"`
 	IDTokenSignedResponseAlg     *string   `json:"id_token_signed_response_alg,omitempty"`
 	AccessTokenSignedResponseAlg *string   `json:"access_token_signed_response_alg,omitempty"`
