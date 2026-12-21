@@ -131,27 +131,18 @@ func TestApplicationValidateConfig(t *testing.T) {
 	}
 }
 
-func TestDefaultPKCEByType(t *testing.T) {
-	for typ, want := range map[string]bool{"web": true, "spa": true, "native": true, "m2m": false} {
-		if got := defaultPKCE(typ); got != want {
-			t.Errorf("defaultPKCE(%s) = %v, want %v", typ, got, want)
-		}
-	}
-}
-
-func TestModifyPlanAppliesThePKCEDefault(t *testing.T) {
+func TestModifyPlanPlansPKCEAsAlwaysTrue(t *testing.T) {
 	s := appSchema(t)
 	cases := []struct {
-		name        string
-		appType     string
-		configPKCE  types.Bool
-		wantPlanned bool
+		name       string
+		appType    string
+		configPKCE types.Bool
+		wantErr    bool
 	}{
-		{"web default", "web", types.BoolNull(), true},
-		{"spa default", "spa", types.BoolNull(), true},
-		{"native default", "native", types.BoolNull(), true},
-		{"m2m default", "m2m", types.BoolNull(), false},
-		{"explicit false is kept", "web", types.BoolValue(false), false},
+		{"web unset", "web", types.BoolNull(), false},
+		{"m2m unset", "m2m", types.BoolNull(), false},
+		{"explicit true is accepted", "spa", types.BoolValue(true), false},
+		{"explicit false is refused", "web", types.BoolValue(false), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -169,10 +160,16 @@ func TestModifyPlanAppliesThePKCEDefault(t *testing.T) {
 			}
 			resp := resource.ModifyPlanResponse{Plan: req.Plan}
 			(&ApplicationResource{}).ModifyPlan(context.Background(), req, &resp)
+			if resp.Diagnostics.HasError() != c.wantErr {
+				t.Fatalf("errors = %v, want error %v", text(resp.Diagnostics), c.wantErr)
+			}
+			if c.wantErr {
+				return
+			}
 			var got types.Bool
 			resp.Plan.GetAttribute(context.Background(), path.Root("pkce_required"), &got)
-			if got.IsUnknown() || got.ValueBool() != c.wantPlanned {
-				t.Fatalf("planned %v, want %v", got, c.wantPlanned)
+			if got.IsUnknown() || !got.ValueBool() {
+				t.Fatalf("planned %v, want true", got)
 			}
 		})
 	}
@@ -345,12 +342,15 @@ func TestCreateSendsTheFullApplicationAndTheGroups(t *testing.T) {
 		t.Fatal(text(d))
 	}
 	body := h.f.requests("POST", "/applications")[0].Body
-	for _, want := range []string{`"type":"web"`, `"pkce_required":true`, `"groups_claim":true`, `"id_token_signed_response_alg":"ES256"`,
+	for _, want := range []string{`"type":"web"`, `"groups_claim":true`, `"id_token_signed_response_alg":"ES256"`,
 		`"access_token_signed_response_alg":"ES256"`, `"redirect_uris":["https://argocd.example.com/auth/callback"]`,
 		`"allowed_scopes":["email","groups","openid","profile"]`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("create body lacks %s: %s", want, body)
 		}
+	}
+	if strings.Contains(body, "pkce") {
+		t.Errorf("create sends pkce_required, which is retired: %s", body)
 	}
 	put := h.f.requests("PUT", "/access-groups")
 	if len(put) != 1 || !strings.Contains(put[0].Body, `"g-admins"`) || !strings.Contains(put[0].Body, `"allow_empty":false`) {
@@ -409,6 +409,21 @@ func TestUpdateSendsOnlyWhatChangedAndRotatesOnlyOnVersionChange(t *testing.T) {
 	}
 }
 
+func TestAnUpdateNeverSendsPKCE(t *testing.T) {
+	h := newHarness(t)
+	h.create(baseModel(), secretOne)
+	m := h.state
+	m.PKCERequired = types.BoolValue(false) // a stale state value must not become a patch
+	m.Name = types.StringValue("renamed")
+	if d := h.update(m, secretOne); d.HasError() {
+		t.Fatal(text(d))
+	}
+	patches := h.f.requests("PATCH", h.state.ID.ValueString())
+	if len(patches) != 1 || patches[0].Body != `{"name":"renamed"}` {
+		t.Fatalf("patch = %v, want only the name", patches)
+	}
+}
+
 func TestVersionChangeWithoutASecretFails(t *testing.T) {
 	h := newHarness(t)
 	h.create(baseModel(), secretOne)
@@ -448,14 +463,14 @@ func TestReadReconcilesDriftAndDropsAGoneApplication(t *testing.T) {
 	id := h.state.ID.ValueString()
 	h.f.mu.Lock()
 	h.f.apps[id]["name"] = "renamed elsewhere"
-	h.f.apps[id]["pkce_required"] = false
+	h.f.apps[id]["pkce_required"] = false // an old server still reports it; the provider holds true
 	h.f.apps[id]["allowed_scopes"] = []any{"openid"}
 	h.f.apps[id]["id_token_signed_response_alg"] = "RS256"
 	h.f.groups[id] = []string{"g-other"}
 	h.f.mu.Unlock()
 
 	_, m := h.read()
-	if m.Name.ValueString() != "renamed elsewhere" || m.PKCERequired.ValueBool() || m.IDTokenSignedResponseAlg.ValueString() != "RS256" ||
+	if m.Name.ValueString() != "renamed elsewhere" || !m.PKCERequired.ValueBool() || m.IDTokenSignedResponseAlg.ValueString() != "RS256" ||
 		len(m.AllowedScopes.Elements()) != 1 || !m.AllowedGroupIDs.Equal(strSet("g-other")) {
 		t.Fatalf("drift not reconciled: %+v", m)
 	}

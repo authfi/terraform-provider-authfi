@@ -98,7 +98,8 @@ func (r *ApplicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 			},
 			"pkce_required": schema.BoolAttribute{
 				Optional: true, Computed: true,
-				Description: "Require a PKCE challenge on every sign-in. Default `true` for `web`, `spa` and `native`, `false` for `m2m`.",
+				DeprecationMessage: "PKCE is always required, so this attribute has no effect. Remove it from the configuration.",
+				Description:        "Deprecated and read-only: PKCE (S256) is required of every application, so this is always `true`. Setting it to `false` is refused.",
 			},
 			"allowed_scopes": schema.SetAttribute{
 				Optional: true, Computed: true, ElementType: types.StringType, Default: emptySet(),
@@ -142,9 +143,6 @@ func (r *ApplicationResource) Configure(_ context.Context, req resource.Configur
 }
 
 func isConfidential(appType string) bool { return appType == "web" || appType == "m2m" }
-
-// defaultPKCE is PKCE's default for an application type: on wherever a person signs in.
-func defaultPKCE(appType string) bool { return appType != "m2m" }
 
 func validAlg(a string) bool { return a == "ES256" || a == "RS256" }
 
@@ -202,19 +200,23 @@ func (r *ApplicationResource) ValidateConfig(ctx context.Context, req resource.V
 	}
 }
 
-// ModifyPlan resolves the PKCE default from the application type.
+// ModifyPlan plans pkce_required as true: PKCE is required of every application. A configuration that sets it to false is refused,
+// so no plan ever differs from what the server enforces and the attribute is never sent.
 func (r *ApplicationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
 	var cfgPKCE types.Bool
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("pkce_required"), &cfgPKCE)...)
-	var appType types.String
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("app_type"), &appType)...)
-	if resp.Diagnostics.HasError() || !cfgPKCE.IsNull() || appType.IsUnknown() {
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("pkce_required"), types.BoolValue(defaultPKCE(appType.ValueString())))...)
+	if !cfgPKCE.IsNull() && !cfgPKCE.IsUnknown() && !cfgPKCE.ValueBool() {
+		resp.Diagnostics.AddAttributeError(path.Root("pkce_required"), "PKCE is always required",
+			"AuthFi requires PKCE (S256) of every application, so pkce_required cannot be false. Remove the attribute.")
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("pkce_required"), types.BoolValue(true))...)
 }
 
 func setStrings(ctx context.Context, s types.Set) []string {
@@ -242,7 +244,7 @@ func applyServer(m *ApplicationResourceModel, a *client.Application) {
 	m.Name = types.StringValue(a.Name)
 	m.AppType = types.StringValue(a.Type)
 	m.CallbackURLs = stringsSet(a.RedirectURIs)
-	m.PKCERequired = types.BoolValue(a.PKCERequired)
+	m.PKCERequired = types.BoolValue(true)
 	m.AllowedScopes = stringsSet(a.AllowedScopes)
 	m.GroupsClaim = types.BoolValue(a.GroupsClaim)
 	m.IDTokenSignedResponseAlg = types.StringValue(a.IDTokenSignedResponseAlg)
@@ -263,7 +265,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 	in := client.CreateApplicationRequest{
 		Name: plan.Name.ValueString(), Type: plan.AppType.ValueString(),
 		RedirectURIs: setStrings(ctx, plan.CallbackURLs), AllowedScopes: setStrings(ctx, plan.AllowedScopes),
-		PKCERequired: plan.PKCERequired.ValueBool(), GroupsClaim: plan.GroupsClaim.ValueBool(),
+		GroupsClaim: plan.GroupsClaim.ValueBool(),
 		IDTokenSignedResponseAlg: plan.IDTokenSignedResponseAlg.ValueString(), AccessTokenSignedResponseAlg: plan.AccessTokenSignedResponseAlg.ValueString(),
 	}
 	if isConfidential(in.Type) {
@@ -384,10 +386,6 @@ func (r *ApplicationResource) Update(ctx context.Context, req resource.UpdateReq
 	if !plan.AllowedScopes.Equal(state.AllowedScopes) {
 		v := setStrings(ctx, plan.AllowedScopes)
 		patch.AllowedScopes, changed = &v, true
-	}
-	if !plan.PKCERequired.Equal(state.PKCERequired) {
-		v := plan.PKCERequired.ValueBool()
-		patch.PKCERequired, changed = &v, true
 	}
 	if !plan.GroupsClaim.Equal(state.GroupsClaim) {
 		v := plan.GroupsClaim.ValueBool()
