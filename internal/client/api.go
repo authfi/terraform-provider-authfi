@@ -161,6 +161,7 @@ type CreateApplicationRequest struct {
 
 // UpdateApplicationRequest is the partial update of an application; a nil field is left as it is.
 type UpdateApplicationRequest struct {
+	IsActive                     *bool     `json:"is_active,omitempty"`
 	Name                         *string   `json:"name,omitempty"`
 	RedirectURIs                 *[]string `json:"redirect_uris,omitempty"`
 	AllowedScopes                *[]string `json:"allowed_scopes,omitempty"`

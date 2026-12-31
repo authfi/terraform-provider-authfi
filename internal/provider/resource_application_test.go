@@ -392,12 +392,13 @@ func TestPublicApplicationCreatesNoSecret(t *testing.T) {
 func TestUpdateSendsOnlyWhatChangedAndRotatesOnlyOnVersionChange(t *testing.T) {
 	h := newHarness(t)
 	h.create(baseModel(), secretOne)
+	before := len(h.f.requests("PATCH", h.state.ID.ValueString()))
 	m := h.state
 	m.GroupsClaim = types.BoolValue(false)
 	if d := h.update(m, secretOne); d.HasError() {
 		t.Fatal(text(d))
 	}
-	patches := h.f.requests("PATCH", h.state.ID.ValueString())
+	patches := h.f.requests("PATCH", h.state.ID.ValueString())[before:]
 	if len(patches) != 1 || patches[0].Body != `{"groups_claim":false}` {
 		t.Fatalf("patch = %v", patches)
 	}
@@ -534,7 +535,7 @@ func TestCreateSaysSoWhenTheCompensatingDeleteFails(t *testing.T) {
 		id = k
 	}
 	got := text(d)
-	if !d.HasError() || !strings.Contains(got, id) || !strings.Contains(got, "open to everyone") {
+	if !d.HasError() || !strings.Contains(got, id) || !strings.Contains(got, "switched off") {
 		t.Fatalf("the diagnostic must name the application: %s", got)
 	}
 	if h.state.ID.ValueString() != id {
@@ -542,10 +543,94 @@ func TestCreateSaysSoWhenTheCompensatingDeleteFails(t *testing.T) {
 	}
 }
 
+// on reports whether the only application on the fake project is switched on.
+func (h *harness) on() bool {
+	h.t.Helper()
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.apps) != 1 {
+		h.t.Fatalf("want one application, have %d", len(h.f.apps))
+	}
+	for _, a := range h.f.apps {
+		return a["is_active"] == true
+	}
+	return false
+}
+
+func TestCreateWithGroupsSwitchesTheApplicationOnOnlyAfterTheyAreSet(t *testing.T) {
+	h := newHarness(t)
+	m := baseModel()
+	m.AllowedGroupIDs = strSet("g-staff")
+	if d := h.create(m, secretOne); d.HasError() {
+		t.Fatalf("create: %s", text(d))
+	}
+	var steps []string
+	h.f.mu.Lock()
+	for _, r := range h.f.reqs {
+		switch {
+		case r.Method == "PATCH":
+			steps = append(steps, r.Body)
+		case r.Method == "PUT":
+			steps = append(steps, "groups")
+		}
+	}
+	h.f.mu.Unlock()
+	want := []string{`{"is_active":false}`, "groups", `{"is_active":true}`}
+	if strings.Join(steps, " ") != strings.Join(want, " ") {
+		t.Fatalf("steps = %q, want %q", steps, want)
+	}
+	if !h.on() {
+		t.Fatal("the application must end switched on")
+	}
+}
+
+func TestCreateLeavesTheApplicationOffWhenTheGroupsCannotBeSetAndItCannotBeRemoved(t *testing.T) {
+	h := newHarness(t)
+	h.f.fail["putGroups"] = 403
+	h.f.fail["delete"] = 403
+	m := baseModel()
+	m.AllowedGroupIDs = strSet("g-staff")
+	d := h.create(m, secretOne)
+	if !d.HasError() {
+		t.Fatal("want an error")
+	}
+	if h.on() {
+		t.Fatal("the application is switched on with no group assigned")
+	}
+	if got := text(d); strings.Contains(got, "open to everyone") || !strings.Contains(got, "switched off") {
+		t.Fatalf("diagnostic: %s", got)
+	}
+}
+
+func TestCreateRemovesTheApplicationWhenItCannotBeSwitchedOff(t *testing.T) {
+	h := newHarness(t)
+	h.f.fail["patch"] = 500
+	m := baseModel()
+	m.AllowedGroupIDs = strSet("g-staff")
+	if d := h.create(m, secretOne); !d.HasError() || len(h.f.apps) != 0 || len(h.f.requests("PUT", "/access-groups")) != 0 {
+		t.Fatalf("want the application removed and no groups sent: %s", text(d))
+	}
+}
+
+func TestCreateLeavesTheApplicationOffWhenItCannotBeSwitchedOn(t *testing.T) {
+	h := newHarness(t)
+	h.f.fail["switchOn"] = 500
+	m := baseModel()
+	m.AllowedGroupIDs = strSet("g-staff")
+	resp := h.create(m, secretOne)
+	if !resp.HasError() || h.on() {
+		t.Fatalf("want an error and the application off: %s", text(resp))
+	}
+	if h.state.ID.IsNull() {
+		t.Fatal("the application that exists must be in the state")
+	}
+}
+
 func TestUpdateSetsGroupsBeforeAnythingElseAndStopsOnFailure(t *testing.T) {
 	h := newHarness(t)
 	h.create(baseModel(), secretOne)
 	before := h.state
+	patched := len(h.f.requests("PATCH", before.ID.ValueString()))
 	h.f.fail["putGroups"] = 500
 	m := h.state
 	m.Name = types.StringValue("Renamed")
@@ -554,7 +639,7 @@ func TestUpdateSetsGroupsBeforeAnythingElseAndStopsOnFailure(t *testing.T) {
 	if !d.HasError() {
 		t.Fatal("want an error")
 	}
-	if n := len(h.f.requests("PATCH", before.ID.ValueString())); n != 0 {
+	if n := len(h.f.requests("PATCH", before.ID.ValueString())); n != patched {
 		t.Fatal("settings were changed although the groups could not be set")
 	}
 }

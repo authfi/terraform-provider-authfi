@@ -111,6 +111,7 @@ func (f *fakeProject) create(w http.ResponseWriter, r *http.Request) {
 	f.nextID++
 	id := fmt.Sprintf("app-%d", f.nextID)
 	in["id"], in["client_id"] = id, "cid-"+id
+	in["is_active"] = true
 	f.apps[id] = in
 	f.mu.Unlock()
 	f.reply(w, 201, map[string]any{"data": map[string]any{"application": f.public(in)}})
@@ -133,6 +134,9 @@ func (f *fakeProject) patch(w http.ResponseWriter, r *http.Request) {
 	}
 	var in map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&in)
+	if in["is_active"] == true && f.failed(w, "switchOn") {
+		return
+	}
 	f.mu.Lock()
 	a, ok := f.apps[r.PathValue("id")]
 	if ok {
