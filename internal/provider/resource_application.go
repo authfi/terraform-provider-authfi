@@ -286,20 +286,47 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 	plan.ClientID = types.StringValue(app.ClientID)
 	plan.ClientSecretWO = types.StringNull()
 	if !plan.AllowedGroupIDs.IsNull() {
-		if err := r.api().SetAccessGroups(ctx, app.ID, setStrings(ctx, plan.AllowedGroupIDs)); err != nil {
-			// An application with no group assignment is open to everyone in the project, so it is not left behind.
-			if delErr := r.api().DeleteApplication(ctx, app.ID); delErr != nil {
-				resp.Diagnostics.AddError("The groups that may sign in could not be set, and the new application could not be removed",
-					fmt.Sprintf("Setting the groups failed: %s\n\nRemoving the application %s then failed: %s\n\n"+
-						"The application is open to everyone in your project until you delete it (id %s).", err, app.ID, delErr, app.ID))
-				resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-				return
-			}
-			resp.Diagnostics.AddError("The groups that may sign in could not be set", err.Error()+"\n\nThe new application was removed again.")
-			return
-		}
+		r.setFirstAccessGroups(ctx, app.ID, &plan, resp)
+		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// setFirstAccessGroups gives a new application its groups. With no group assignment an application is open to everyone in the
+// project, so it is switched off first and on again only once the groups are set. A failure removes it, or leaves it off.
+func (r *ApplicationResource) setFirstAccessGroups(ctx context.Context, id string, plan *ApplicationResourceModel, resp *resource.CreateResponse) {
+	if err := r.switchApplication(ctx, id, false); err != nil {
+		if delErr := r.api().DeleteApplication(ctx, id); delErr != nil {
+			resp.Diagnostics.AddError("The groups that may sign in could not be set, and the new application could not be removed",
+				fmt.Sprintf("Switching the application off failed: %s\n\nRemoving the application %s then failed: %s\n\n"+
+					"The application is open to everyone in your project until you delete it (id %s).", err, id, delErr, id))
+			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+			return
+		}
+		resp.Diagnostics.AddError("The groups that may sign in could not be set", err.Error()+"\n\nThe new application was removed again.")
+		return
+	}
+	if err := r.api().SetAccessGroups(ctx, id, setStrings(ctx, plan.AllowedGroupIDs)); err != nil {
+		if delErr := r.api().DeleteApplication(ctx, id); delErr != nil {
+			resp.Diagnostics.AddError("The groups that may sign in could not be set, and the new application could not be removed",
+				fmt.Sprintf("Setting the groups failed: %s\n\nRemoving the application %s then failed: %s\n\n"+
+					"The application is switched off, so nobody can sign in to it (id %s).", err, id, delErr, id))
+			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+			return
+		}
+		resp.Diagnostics.AddError("The groups that may sign in could not be set", err.Error()+"\n\nThe new application was removed again.")
+		return
+	}
+	if err := r.switchApplication(ctx, id, true); err != nil {
+		resp.Diagnostics.AddError("The application could not be switched on",
+			fmt.Sprintf("%s\n\nThe groups are set. The application is switched off, so nobody can sign in to it (id %s).", err, id))
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+func (r *ApplicationResource) switchApplication(ctx context.Context, id string, on bool) error {
+	_, err := r.api().UpdateApplication(ctx, id, client.UpdateApplicationRequest{IsActive: &on})
+	return err
 }
 
 // Read reconciles every managed field with the server and drops the resource when the application is gone.
